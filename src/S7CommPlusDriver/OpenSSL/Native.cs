@@ -153,6 +153,10 @@ namespace OpenSsl
         public const int DTLS_CTRL_GET_LINK_MIN_MTU = 121;
         public const int SSL_CTRL_GET_EXTMS_SUPPORT = 122;
         public const int SSL_CTRL_SET_MIN_PROTO_VERSION = 123;
+        // IESALink : SSL_CTX_set1_groups_list
+
+        [DllImport(SSLDLLNAME, CallingConvention = CallingConvention.Cdecl, EntryPoint = "SSL_CTX_ctrl")]
+        public static extern int SSL_CTX_ctrl_string(IntPtr ctx, int cmd, int arg, [MarshalAs(UnmanagedType.LPStr)] string parg);
         public const int SSL_CTRL_SET_MAX_PROTO_VERSION = 124;
         public const int SSL_CTRL_SET_SPLIT_SEND_FRAGMENT = 125;
         public const int SSL_CTRL_SET_MAX_PIPELINES = 126;

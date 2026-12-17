@@ -69,6 +69,10 @@ namespace S7CommPlusDriver
 		#region S7commPlus
 
 		bool m_SslActive = false;
+		/// <summary>IESALink : trames ISO-on-TCP et octets (TPKT compris) emis / recus.</summary>
+		public long TxFrames, TxBytes, RxFrames, RxBytes;
+		/// <summary>IESALink : ecriture des cles TLS (key_*.log, pour Wireshark) seulement si S7PLUS_KEYLOG=1.</summary>
+		public static bool KeyLog = Environment.GetEnvironmentVariable("S7PLUS_KEYLOG") == "1";
 		Thread m_runThread;
 		bool m_runThread_DoStop;
 		IntPtr m_ptr_ssl_method;
@@ -130,6 +134,10 @@ namespace S7CommPlusDriver
 				// Die Verlängerung geschieht z.B. durch Padding und HMAC. Bei TLS 1.3 existiert mit GCM kein Padding und verlängert sich immer
 				// um 16 Bytes. Da auch TLS_CHACHA20_POLY1305_SHA256 zu den TLS 1.3  CipherSuite zählt, explizit die anderen setzen.
 				Native.SSL_CTX_ctrl(m_ptr_ctx, Native.SSL_CTRL_SET_MIN_PROTO_VERSION, Native.TLS1_3_VERSION, IntPtr.Zero);
+				// IESALink : depuis OpenSSL 3.5, le ClientHello propose aussi l'echange de cle post-quantique
+				// X25519MLKEM768 (~1200 octets) : le message depasse alors une TPDU (1024 octets) et la CPU ne
+				// repond pas. On se limite aux courbes elliptiques classiques.
+				Native.SSL_CTX_ctrl_string(m_ptr_ctx, Native.SSL_CTRL_SET_GROUPS_LIST, 0, "X25519:P-256:P-384:P-521");
 				ret = Native.SSL_CTX_set_ciphersuites(m_ptr_ctx, "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256");
 				if (ret != 1)
                 {
@@ -139,8 +147,11 @@ namespace S7CommPlusDriver
 				m_sslconn.ExpectConnect();
 
 				// Keylog callback setzen
-				m_keylog_cb = new Native.SSL_CTX_keylog_cb_func(SSL_CTX_keylog_cb);
-				Native.SSL_CTX_set_keylog_callback(m_ptr_ctx, m_keylog_cb);
+				if (KeyLog)
+				{
+					m_keylog_cb = new Native.SSL_CTX_keylog_cb_func(SSL_CTX_keylog_cb);
+					Native.SSL_CTX_set_keylog_callback(m_ptr_ctx, m_keylog_cb);
+				}
 
 				m_SslActive = true;
 			} 
@@ -177,6 +188,9 @@ namespace S7CommPlusDriver
 				Length = RecvIsoPacket();
 				// TODO: Hier nur den Payload zurückgeben
 				if (Length > 0) {
+					if (S7CommPlusConnection.TraceRx) Console.WriteLine($"ISO RX {Length - TPKT_ISO.Length} : {BitConverter.ToString(PDU, TPKT_ISO.Length, Math.Min(Length - TPKT_ISO.Length, 48))}");
+					System.Threading.Interlocked.Increment(ref RxFrames);   // IESALink : compteurs
+					System.Threading.Interlocked.Add(ref RxBytes, Length);
 					byte[] Buffer = new byte[Length - TPKT_ISO.Length];
 					Array.Copy(PDU, TPKT_ISO.Length, Buffer, 0, Length - TPKT_ISO.Length);
 					int Size = Length - TPKT_ISO.Length;
@@ -289,17 +303,16 @@ namespace S7CommPlusDriver
 			int Size = Buffer.Length;
 			_LastError = 0;
 
-			Array.Copy(TPKT_ISO, 0, PDU, 0, TPKT_ISO.Length);
-			SetWordAt(PDU, 2, (ushort)(Size + TPKT_ISO.Length));
-			try
-			{
-				Array.Copy(Buffer, 0, PDU, TPKT_ISO.Length, Size);
-			}
-			catch
-			{
-				return S7Consts.errIsoInvalidPDU;
-			}
-			SendPacket(PDU, TPKT_ISO.Length + Size);
+			// IESALink : buffer d'emission propre. PDU sert aussi a la reception (thread RunThread) :
+			// une reponse arrivant pendant un envoi (requetes en vol) l'aurait ecrase.
+			byte[] tx = new byte[TPKT_ISO.Length + Size];
+			Array.Copy(TPKT_ISO, 0, tx, 0, TPKT_ISO.Length);
+			SetWordAt(tx, 2, (ushort)(Size + TPKT_ISO.Length));
+			Array.Copy(Buffer, 0, tx, TPKT_ISO.Length, Size);
+			if (S7CommPlusConnection.TraceRx) Console.WriteLine($"ISO TX {Size} : {BitConverter.ToString(Buffer, 0, Math.Min(Size, 48))}");
+			System.Threading.Interlocked.Increment(ref TxFrames);
+			System.Threading.Interlocked.Add(ref TxBytes, tx.Length);
+			SendPacket(tx, tx.Length);
 
 			return _LastError;
 		}

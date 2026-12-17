@@ -1,3 +1,8 @@
+> **Fork Simpulse-Solutions / IESALink** : version modifiee de [thomas-v2/S7CommPlusDriver](https://github.com/thomas-v2/S7CommPlusDriver),
+> utilisee par IESALink (licence LGPL-3.0 inchangee). Les modifications sont listees dans [NOTICE.txt](NOTICE.txt)
+> et marquees `IESALink` dans les sources. Build IESALink : `src/S7CommPlusDriver.IESALink.csproj`
+> (une seule DLL avec Zlib.net, processus 32 bits). Chaque version livree avec IESALink porte une etiquette `iesalink-N`.
+
 # S7commPlusDriver
 
 Kommunikationstreiber für den Datenaustausch mit S7-1200/1500 Steuerungen.

@@ -101,7 +101,13 @@ namespace S7CommPlusDriver
 				SizeAvail = TCPSocket.Available;
 				while ((SizeAvail < Size) && (!Expired))
 				{
-					Thread.Sleep(2);
+					// IESALink : Thread.Sleep(2) dure jusqu'a 15,6 ms sous Windows (resolution du timer systeme),
+					// ce qui s'ajoutait a chaque trame recue. Poll rend la main des que des donnees arrivent.
+					int remain = Timeout - (Environment.TickCount - Elapsed);
+					if (SizeAvail == 0)
+						TCPSocket.Poll(Math.Max(1, Math.Min(remain, 100)) * 1000, SelectMode.SelectRead);
+					else
+						Thread.SpinWait(50);
 					SizeAvail = TCPSocket.Available;
 					Expired = Environment.TickCount - Elapsed > Timeout;
 					// If timeout we clean the buffer

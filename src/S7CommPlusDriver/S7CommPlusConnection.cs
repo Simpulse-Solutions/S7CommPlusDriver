@@ -34,6 +34,7 @@ namespace S7CommPlusDriver
         private MemoryStream m_ReceivedTempPDU;
         private Queue<MemoryStream> m_ReceivedPDUs = new Queue<MemoryStream>();
         private Mutex m_Mutex = new Mutex();
+        private SemaphoreSlim m_RxSignal = new SemaphoreSlim(0);   // IESALink : un jeton par PDU en file
 
         private bool m_ReceivedNeedMoreDataForCompletePDU;
         private bool m_NewS7CommPlusReceived;
@@ -50,6 +51,8 @@ namespace S7CommPlusDriver
         private UInt32 m_IntegrityId = 0;
         private UInt32 m_IntegrityId_Set = 0;
         private CommRessources m_CommRessources = new CommRessources();
+        /// <summary>IESALink : limites lues dans la CPU (TagsPerReadRequestMax...).</summary>
+        public CommRessources Ressources => m_CommRessources;
 
         private List<DatablockInfo> dbInfoList;
         private List<PObject> typeInfoList = new List<PObject>();
@@ -57,6 +60,8 @@ namespace S7CommPlusDriver
 
         #region Public Members
         public int m_LastError = 0;
+        /// <summary>IESALink : trace hexa des trames recues (debug).</summary>
+        public static bool TraceRx = Environment.GetEnvironmentVariable("S7PLUS_TRACE") == "1";
 
         #endregion
 
@@ -119,26 +124,16 @@ namespace S7CommPlusDriver
             int Elapsed = Environment.TickCount;
             bool done = false;
 
-            m_Mutex.WaitOne();
-            if (m_ReceivedPDUs.Count > 0)
+            // IESALink : attente sur semaphore (liberee a chaque PDU mis en file) au lieu de Thread.Sleep(2),
+            // qui dure jusqu'a 15,6 ms sous Windows.
+            if (m_RxSignal.Wait(Timeout))
             {
+                m_Mutex.WaitOne();
                 m_ReceivedPDU = m_ReceivedPDUs.Dequeue();
+                m_Mutex.ReleaseMutex();
                 done = true;
             }
-            m_Mutex.ReleaseMutex();
-
-            while (!done && !Expired)
-            {
-                Thread.Sleep(2);
-                Expired = Environment.TickCount - Elapsed > Timeout;
-                m_Mutex.WaitOne();
-                if (m_ReceivedPDUs.Count > 0)
-                {
-                    m_ReceivedPDU = m_ReceivedPDUs.Dequeue();
-                    done = true;
-                }
-                m_Mutex.ReleaseMutex();
-            }
+            Expired = !done;
 
             if (Expired)
             {
@@ -230,6 +225,7 @@ namespace S7CommPlusDriver
 
         private void OnDataReceived(byte[] PDU, int len)
         {
+            if (TraceRx) Console.WriteLine("RX " + len + " : " + BitConverter.ToString(PDU, 0, Math.Min(len, 256)));
             // In this method, we've got always a complete TPDU (from protocol layer above) without fragmentation
             // At this point, we can detect if we receive a fragmented S7CommPlus PDU.
             // If not fragmented, then TPKT.Length - 15 is equal of the length in S7CommPlus.Header.
@@ -334,6 +330,7 @@ namespace S7CommPlusDriver
                 m_Mutex.WaitOne();
                 m_ReceivedPDUs.Enqueue(m_ReceivedTempPDU);
                 m_Mutex.ReleaseMutex();
+                m_RxSignal.Release();   // IESALink
                 m_NewS7CommPlusReceived = false;
             }
         }
@@ -428,7 +425,7 @@ namespace S7CommPlusDriver
             {
                 Console.WriteLine("S7CommPlusConnection - Connect: InitSslResponse with Error!");
                 m_client.Disconnect();
-                return m_LastError;
+                return S7Consts.errIsoInvalidPDU; // IESALink : m_LastError valait 0 ici, Connect() annoncait un succes
             }
 
             #endregion
@@ -650,6 +647,81 @@ namespace S7CommPlusDriver
 
             return m_LastError;
         }
+
+        #region IESALink : statistiques et lecture avec plusieurs requetes en vol
+
+        /// <summary>Trames ISO-on-TCP emises / recues depuis la connexion (une trame TLS = une trame ISO).</summary>
+        public long TxFrames => m_client?.TxFrames ?? 0;
+        public long RxFrames => m_client?.RxFrames ?? 0;
+        public long TxBytes => m_client?.TxBytes ?? 0;
+        public long RxBytes => m_client?.RxBytes ?? 0;
+        /// <summary>Requetes GetMultiVariables emises.</summary>
+        public long ReadRequests;
+
+        /// <summary>
+        /// Comme ReadValues, mais decoupe la liste en requetes d'au plus maxPerRequest variables
+        /// (0 = limite de la CPU) et envoie jusqu'a maxInFlight requetes avant d'attendre les reponses.
+        /// Les reponses sont associees aux requetes par numero de sequence.
+        /// </summary>
+        public int ReadValuesPipelined(List<ItemAddress> addresslist, int maxPerRequest, int maxInFlight,
+                                       out List<object> values, out List<UInt64> errors)
+        {
+            values = new List<object>(addresslist.Count);
+            errors = new List<UInt64>(addresslist.Count);
+            for (int i = 0; i < addresslist.Count; i++)
+            {
+                values.Add(null);
+                errors.Add(0xffffffffffffffff);
+            }
+            int perReq = m_CommRessources.TagsPerReadRequestMax;
+            if (maxPerRequest > 0 && maxPerRequest < perReq) perReq = maxPerRequest;
+            if (perReq < 1) perReq = 1;
+            if (maxInFlight < 1) maxInFlight = 1;
+
+            var pending = new Dictionary<ushort, KeyValuePair<GetMultiVariablesRequest, int>>();
+            int next = 0;
+            int res = 0;
+            while (next < addresslist.Count || pending.Count > 0)
+            {
+                // Remplir la fenetre
+                while (next < addresslist.Count && pending.Count < maxInFlight)
+                {
+                    var req = new GetMultiVariablesRequest(ProtocolVersion.V2);
+                    int start = next;
+                    while (req.AddressList.Count < perReq && next < addresslist.Count)
+                        req.AddressList.Add(addresslist[next++]);
+                    m_LastError = 0;
+                    res = SendS7plusFunctionObject(req);
+                    if (res != 0) return res;
+                    Interlocked.Increment(ref ReadRequests);
+                    pending[req.SequenceNumber] = new KeyValuePair<GetMultiVariablesRequest, int>(req, start);
+                }
+
+                // Attendre une reponse
+                WaitForNewS7plusReceived(m_ReadTimeout);
+                if (m_LastError != 0) return m_LastError;
+                var rsp = GetMultiVariablesResponse.DeserializeFromPdu(m_ReceivedPDU);
+                if (rsp == null) return S7Consts.errIsoInvalidPDU;
+                if (!pending.TryGetValue(rsp.SequenceNumber, out var p))
+                {
+                    Console.WriteLine("ReadValuesPipelined : reponse inattendue, sequence " + rsp.SequenceNumber);
+                    return S7Consts.errIsoInvalidPDU;
+                }
+                pending.Remove(rsp.SequenceNumber);
+                res = checkResponseWithIntegrity(p.Key, rsp);
+                if (res != 0) return res;
+                int offset = p.Value;
+                foreach (var v in rsp.Values)
+                {
+                    values[offset + (int)v.Key - 1] = v.Value;
+                    errors[offset + (int)v.Key - 1] = 0;
+                }
+                foreach (var ev in rsp.ErrorValues)
+                    errors[offset + (int)ev.Key - 1] = ev.Value;
+            }
+            return 0;
+        }
+        #endregion
 
         public int WriteValues(List<ItemAddress> addresslist, List<PValue> values, out List<UInt64> errors)
         {

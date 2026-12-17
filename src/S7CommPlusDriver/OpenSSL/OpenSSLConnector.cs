@@ -218,20 +218,30 @@ namespace OpenSsl
             }
         }
 
+        // IESALink : un objet SSL ne doit pas etre utilise par deux threads a la fois
+        // (Write depuis l'appelant, ReadCompleted depuis le thread de reception).
+        private readonly object m_sslLock = new object();
+
         public void Write(byte[] pData,int dataLen)
         {
-            DataBuffer pBuffer = new DataBuffer(pData, dataLen);
-            AppendBuffer(m_pendingWriteList, pBuffer);
+            lock (m_sslLock)
+            {
+                DataBuffer pBuffer = new DataBuffer(pData, dataLen);
+                AppendBuffer(m_pendingWriteList, pBuffer);
 
-            RunSSL();
+                RunSSL();
+            }
         }
 
         public void ReadCompleted(byte[] pData, int dataLen)
         {
-            DataBuffer pBuffer = new DataBuffer(pData, dataLen);
-            AppendBuffer(m_pendingReadList, pBuffer);
+            lock (m_sslLock)
+            {
+                DataBuffer pBuffer = new DataBuffer(pData, dataLen);
+                AppendBuffer(m_pendingReadList, pBuffer);
 
-            RunSSL();
+                RunSSL();
+            }
         }
 
         private void GetPendingOperations(ref bool dataToRead, ref bool dataToWrite)

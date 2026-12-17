@@ -1,0 +1,50 @@
+S7CommPlusDriver - bibliotheque tierce utilisee par IESALink
+=============================================================
+
+IESALink_Server utilise la bibliotheque S7CommPlusDriver (communication S7CommPlus avec les automates
+Siemens S7-1200 / S7-1500) :
+
+  Auteur        : Thomas Wiens
+  Original      : https://github.com/thomas-v2/S7CommPlusDriver (commit dbd61e4)
+  Licence       : GNU Lesser General Public License version 3 (LICENSE.txt), qui complete la
+                  GNU General Public License version 3 (COPYING.GPLv3.txt)
+
+Version modifiee livree avec IESALink
+-------------------------------------
+
+  Sources       : https://github.com/Simpulse-Solutions/S7CommPlusDriver
+  Version       : etiquette (tag) iesalink-1
+
+Les sources de cette version modifiee restent disponibles gratuitement a cette adresse. Chaque version de
+S7CommPlusDriver livree avec IESALink y porte sa propre etiquette iesalink-N.
+
+Elle est livree sous forme de bibliotheque separee, S7CommPlusDriver.dll, chargee dynamiquement par
+IESALink_Server.exe, ni obfusquee ni signee. Vous pouvez la remplacer par une version modifiee de votre choix :
+recompilez src\S7CommPlusDriver.IESALink.csproj (.NET Framework 4.7.2, build 32 bits) et remplacez
+S7CommPlusDriver.dll dans le dossier d'installation d'IESALink.
+
+Composant inclus : Zlib.net, Copyright (c) 2006 ComponentAce et (c) 2000-2003 ymnk, JCraft Inc., licence de
+type BSD (Zlib.net\LICENSE et en-tete de chaque fichier source).
+
+OpenSSL 3 (libssl-3.dll, libcrypto-3.dll), utilise par S7CommPlusDriver pour la communication securisee,
+est livre a cote sous sa propre licence, Apache-2.0 (Licences\OpenSSL\LICENSE.txt).
+
+
+Modifications apportees pour IESALink
+-------------------------------------
+
+Toutes les modifications sont marquees "IESALink" dans les sources (6 fichiers, environ 150 lignes).
+
+- S7CommPlusDriver.IESALink.csproj : nouveau projet, une seule DLL S7CommPlusDriver + Zlib.net, 32 bits.
+- S7CommPlusConnection.cs :
+  - Connect() retourne une erreur quand l'initialisation TLS echoue (retournait 0) ;
+  - attente des reponses par semaphore au lieu de Thread.Sleep (latence) ;
+  - propriete Ressources (limites de la CPU), compteurs de trames et d'octets, trace hexa optionnelle ;
+  - ReadValuesPipelined : lecture avec plusieurs requetes en vol.
+- Net\S7Client.cs : buffer d'emission separe du buffer de reception ; compteurs ; fichier de cles TLS
+  seulement si S7PLUS_KEYLOG=1 ; courbes TLS limitees a X25519, P-256, P-384, P-521 (OpenSSL 3.5 ajoutait
+  une cle post-quantique qui faisait depasser la taille d'une trame S7).
+- Net\MsgSocket.cs : attente des donnees par Socket.Poll au lieu de Thread.Sleep(2).
+- OpenSSL\OpenSSLConnector.cs : verrou autour des appels SSL (acces concurrents).
+- OpenSSL\Native.cs : import de SSL_CTX_ctrl avec un parametre chaine (SSL_CTX_set1_groups_list).
+- Core\PValue.cs : ValueStruct.GetElements().

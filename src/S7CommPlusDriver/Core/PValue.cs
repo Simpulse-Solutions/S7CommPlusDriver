@@ -3144,6 +3144,12 @@ namespace S7CommPlusDriver
             return Elements[id];
         }
 
+        /// <summary>IESALink : elements de la structure (cle = LID du membre).</summary>
+        public IReadOnlyDictionary<uint, PValue> GetElements()
+        {
+            return Elements;
+        }
+
         public override int Serialize(Stream buffer)
         {
             int ret = 0;

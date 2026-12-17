@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Build de S7CommPlusDriver utilise par IESALink : une seule bibliotheque S7CommPlusDriver.dll contenant
+    S7CommPlusDriver et Zlib.net, pour un processus 32 bits.
+
+    _WIN64 n'est pas defini : la bibliotheque importe libssl-3.dll / libcrypto-3.dll (OpenSSL 3 x86, livre a cote
+    par IESALink). Pour un processus 64 bits, ajouter <DefineConstants>_WIN64</DefineConstants> et livrer
+    libssl-3-x64.dll / libcrypto-3-x64.dll.
+
+    Le projet d'origine (S7CommPlusDriver\S7CommPlusDriver.csproj + Zlib.net\Zlib.net.csproj, dans le depot
+    GitHub) compile les memes sources en deux DLL. Voir NOTICE.txt.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>S7CommPlusDriver</AssemblyName>
+    <RootNamespace>S7CommPlusDriver</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version>0.1.0</Version>
+    <InformationalVersion>0.1.0+thomas-v2.dbd61e4-iesalink</InformationalVersion>
+    <Product>S7CommPlusDriver</Product>
+    <Company>Thomas Wiens</Company>
+    <Copyright>Copyright (C) 2023 Thomas Wiens - LGPL-3.0 - modifie pour IESALink</Copyright>
+    <Description>Driver S7CommPlus (Siemens S7-1200 / S7-1500), LGPL-3.0, modifie pour IESALink (https://github.com/Simpulse-Solutions/S7CommPlusDriver)</Description>
+    <SignAssembly>false</SignAssembly>
+    <NoWarn>$(NoWarn);CS0168;CS0219;CS0162;CS0414;CS0649;CS0169;CS1998;CS0618;CS0105;CS0108;CS0114</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="S7CommPlusDriver\**\*.cs" Exclude="S7CommPlusDriver\Properties\**;S7CommPlusDriver\bin\**;S7CommPlusDriver\obj\**" />
+    <Compile Include="Zlib.net\**\*.cs" Exclude="Zlib.net\AssemblyInfo.cs;Zlib.net\bin\**;Zlib.net\obj\**" />
+  </ItemGroup>
+
+</Project>
